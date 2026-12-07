@@ -210,6 +210,50 @@ test('Perl::LWP imports reject invalid expiration dates and missing domains', ()
   assert.throws(() => parseCookieImport('Set-Cookie3: session=value; version=0', ''), /does not include a domain/i);
 });
 
+test('JSON imports accept host aliases and normalize leading dots', () => {
+  const imported = parseCookieImport(
+    '[{"name":"session","host":".facebook.com","path":"/","secure":true,"expire_at":1893456000,"http_only":true}]',
+    'https://ignored.example/',
+  );
+
+  assert.equal(imported.format, 'json');
+  assert.equal(imported.cookies[0].domain, '.facebook.com');
+  assert.equal(imported.cookies[0].hostOnly, false);
+  assert.equal(imported.cookies[0].secure, true);
+  assert.equal(imported.cookies[0].httpOnly, true);
+  assert.equal(imported.cookies[0].expirationDate, 1_893_456_000);
+  assert.equal(imported.cookies[0].session, false);
+});
+
+test('JSON imports derive scope from a URL and fall back to the current website', () => {
+  const fromUrl = parseCookieImport('{"name":"session","url":"https://www.example.com/account"}', 'https://ignored.example/');
+  const fromDefault = parseCookieImport('{"name":"session","host":"","value":"value"}', 'https://www.example.com/page');
+
+  assert.deepEqual(
+    { domain: fromUrl.cookies[0].domain, path: fromUrl.cookies[0].path, secure: fromUrl.cookies[0].secure },
+    { domain: 'www.example.com', path: '/account', secure: true },
+  );
+  assert.equal(fromDefault.cookies[0].domain, 'www.example.com');
+  assert.equal(fromDefault.cookies[0].hostOnly, true);
+});
+
+test('JSON imports recover an empty host from a sibling record', () => {
+  const imported = parseCookieImport('[{"name":"first","host":""},{"name":"second","host":".facebook.com"}]', '');
+
+  assert.equal(imported.cookies[0].domain, '.facebook.com');
+  assert.equal(imported.cookies[0].hostOnly, false);
+});
+
+test('JSON imports still reject records with no usable host', () => {
+  assert.throws(() => parseCookieImport('{"name":"session"}', ''), /usable host, domain, or URL/i);
+});
+
+test('Netscape imports can recover a missing domain from the current website', () => {
+  const imported = parseCookieImport('\tFALSE\t/\tFALSE\t0\tsession\tvalue', 'https://example.com/');
+
+  assert.equal(imported.cookies[0].domain, 'example.com');
+});
+
 test('text imports reject empty input, invalid site contexts, and unsupported content', () => {
   assert.throws(() => parseCookieImport('session=value;', ''), /valid website URL/i);
   assert.throws(() => parseCookieImport('session=value;', 'ftp://example.com/'), /valid website URL/i);

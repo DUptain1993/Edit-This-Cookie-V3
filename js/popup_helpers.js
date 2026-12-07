@@ -40,14 +40,14 @@ export function parseCookieImport(text, defaultUrl) {
   if (source.trim() === '') throw new Error('The cookie import is empty.');
 
   const trimmedStart = source.trimStart();
-  if (/^[\[{]/.test(trimmedStart)) return createImportResult('json', parseJsonCookies(trimmedStart));
+  if (/^[\[{]/.test(trimmedStart)) return createImportResult('json', parseJsonCookies(trimmedStart, defaultUrl));
 
   const lines = source.split(/\r?\n/);
   if (lines.some((line) => /^\s*Set-Cookie3:/i.test(line))) {
     return createImportResult('lpw', parseLwpCookies(lines, defaultUrl));
   }
   if (lines.some(isNetscapeCookieLine) || lines.some((line) => /^\s*#\s*Netscape HTTP Cookie File/i.test(line))) {
-    return createImportResult('netscape', parseNetscapeCookies(lines));
+    return createImportResult('netscape', parseNetscapeCookies(lines, defaultUrl));
   }
   if (lines.some((line) => !/^\s*\/\//.test(line) && line.includes('='))) {
     return createImportResult('semicolonPairs', parseSemicolonPairs(lines, defaultUrl));
@@ -56,14 +56,91 @@ export function parseCookieImport(text, defaultUrl) {
   throw new Error('Unsupported cookie import format.');
 }
 
-function parseJsonCookies(source) {
+function parseJsonCookies(source, defaultUrl) {
   const parsed = JSON.parse(source);
   const cookies = Array.isArray(parsed) ? parsed : [parsed];
-  cookies.forEach((cookie, index) => assertCookieRecord(cookie, index));
-  return cookies;
+  const defaultScope = getOptionalDefaultCookieScope(defaultUrl) ?? findJsonFallbackScope(cookies);
+  return cookies.map((cookie, index) => {
+    assertCookieRecord(cookie, index);
+    return normalizeJsonCookie(cookie, index, defaultScope);
+  });
 }
 
-function parseNetscapeCookies(lines) {
+function findJsonFallbackScope(cookies) {
+  for (const cookie of cookies) {
+    if (cookie === null || typeof cookie !== 'object' || Array.isArray(cookie)) continue;
+
+    const urlValue = firstDefined(cookie.url, cookie.URL);
+    if (urlValue !== undefined && urlValue !== null) {
+      const parsedUrl = parseCookieUrl(urlValue);
+      if (parsedUrl !== null) return parsedUrl;
+    }
+
+    const domain = normalizeDomain(firstDefined(cookie.domain, cookie.host, cookie.hostname, cookie.host_name));
+    if (domain !== undefined) return { domain, path: '/', secure: parseBoolean(cookie.secure, false) };
+  }
+  return null;
+}
+
+function normalizeJsonCookie(cookie, index, defaultScope) {
+  const normalized = { ...cookie };
+  const urlValue = firstDefined(cookie.url, cookie.URL);
+  let domain = normalizeDomain(firstDefined(cookie.domain, cookie.host, cookie.hostname, cookie.host_name));
+  let path = firstDefined(cookie.path, cookie.Path);
+  let secure = firstDefined(cookie.secure, cookie.Secure);
+
+  if (urlValue !== undefined && urlValue !== null && String(urlValue).trim() !== '') {
+    const parsedUrl = parseCookieUrl(urlValue);
+    if (parsedUrl !== null) {
+      if (domain === undefined) domain = parsedUrl.domain;
+      if (path === undefined) path = parsedUrl.path;
+      if (secure === undefined) secure = parsedUrl.secure;
+    }
+  }
+
+  if (domain === undefined && defaultScope !== null) {
+    domain = defaultScope.domain;
+    if (path === undefined) path = defaultScope.path;
+    if (secure === undefined) secure = defaultScope.secure;
+  }
+  if (domain === undefined) {
+    throw new Error(`Cookie ${index + 1} does not include a usable host, domain, or URL.`);
+  }
+
+  const hostOnly = parseBoolean(firstDefined(cookie.hostOnly, cookie.host_only), domain.startsWith('.') === false);
+  if (hostOnly) domain = domain.replace(/^\./, '');
+
+  const expirationDate = parseExpirationDate(
+    firstDefined(cookie.expirationDate, cookie.expiration_date, cookie.expire_at, cookie.expiration, cookie.expires),
+  );
+  const httpOnly = parseBoolean(firstDefined(cookie.httpOnly, cookie.http_only), false);
+  const session = parseBoolean(cookie.session, expirationDate === undefined);
+
+  delete normalized.URL;
+  delete normalized.host;
+  delete normalized.hostname;
+  delete normalized.host_name;
+  delete normalized.host_only;
+  delete normalized.http_only;
+  delete normalized.expiration_date;
+  delete normalized.expire_at;
+  delete normalized.expiration;
+  delete normalized.expires;
+
+  return {
+    ...normalized,
+    domain,
+    hostOnly,
+    path: path === undefined || path === null || path === '' ? '/' : String(path),
+    secure: parseBoolean(secure, false),
+    httpOnly,
+    session,
+    ...(session || expirationDate === undefined ? {} : { expirationDate }),
+  };
+}
+
+function parseNetscapeCookies(lines, defaultUrl) {
+  const defaultScope = getOptionalDefaultCookieScope(defaultUrl);
   return lines.filter(isNetscapeCookieLine).map((line, index) => {
     let httpOnly = false;
     let cookieLine = line.trimStart();
@@ -73,12 +150,15 @@ function parseNetscapeCookies(lines) {
     }
 
     const fields = cookieLine.split('\t');
-    if (fields.length < 7) throw new Error(`Invalid Netscape cookie on line ${index + 1}.`);
-    const [domain, includeSubdomains, path, secure, expires, name, ...valueParts] = fields;
+    if (fields.length < 6) throw new Error(`Invalid Netscape cookie on line ${index + 1}.`);
+    if (fields.length === 6) fields.unshift('');
+    const [domainField, includeSubdomains, path, secure, expires, name, ...valueParts] = fields;
     const expirationDate = Number(expires);
+    const domain = normalizeDomain(domainField) ?? defaultScope?.domain;
+    if (domain === undefined) throw new Error(`Netscape cookie ${index + 1} does not include a domain.`);
 
     return {
-      domain: domain.trim(),
+      domain,
       hostOnly: includeSubdomains.trim().toUpperCase() !== 'TRUE',
       path: path || '/',
       secure: secure.trim().toUpperCase() === 'TRUE',
@@ -89,6 +169,49 @@ function parseNetscapeCookies(lines) {
       value: valueParts.join('\t'),
     };
   });
+}
+
+function firstDefined(...values) {
+  return values.find((value) => value !== undefined && value !== null);
+}
+
+function parseBoolean(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'boolean') return value;
+  const text = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'y'].includes(text)) return true;
+  if (['false', '0', 'no', 'n'].includes(text)) return false;
+  return fallback;
+}
+
+function normalizeDomain(value) {
+  if (value === undefined || value === null) return undefined;
+  let domain = String(value).trim();
+  if (domain === '') return undefined;
+
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(domain)) {
+    const parsedUrl = parseCookieUrl(domain);
+    return parsedUrl?.domain;
+  }
+
+  const hasLeadingDot = domain.startsWith('.');
+  domain = domain.replace(/^\.+/, '').split('/')[0].replace(/:\d+$/, '');
+  if (domain === '') return undefined;
+  return `${hasLeadingDot ? '.' : ''}${domain.toLowerCase()}`;
+}
+
+function parseCookieUrl(value) {
+  try {
+    const url = new URL(String(value).trim());
+    if (!['http:', 'https:'].includes(url.protocol) || url.hostname === '') return null;
+    return {
+      domain: url.hostname,
+      path: url.pathname || '/',
+      secure: url.protocol === 'https:',
+    };
+  } catch {
+    return null;
+  }
 }
 
 function parseSemicolonPairs(lines, defaultUrl) {
@@ -201,7 +324,7 @@ function assertCookieRecord(cookie, index) {
 
 function isNetscapeCookieLine(line) {
   const candidate = line.trimStart().replace(/^#HttpOnly_/i, '');
-  return candidate !== '' && !candidate.startsWith('#') && candidate.split('\t').length >= 7;
+  return candidate !== '' && !candidate.startsWith('#') && candidate.split('\t').length >= 6;
 }
 function addRuleCriterion(rule, key, isChecked, value) {
   if (!isChecked || typeof value !== 'string' || value.trim() === '') return;

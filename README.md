@@ -12,7 +12,7 @@ Inspired by the lack of good cookie managers in Google Chrome, I developed this 
 - Protect a cookie (read-only)
 - Block cookies (cookie filter)
 - Export cookies in JSON, Netscape cookie file (perfect for wget and curl), Perl::LPW
-- Import cookies in JSON
+- Import cookies from JSON, Netscape cookie files, name=value pairs, or Perl::LWP with automatic format detection
 - Limit the maximum expiration date of any cookie
 
 ## Contributing
