@@ -42,14 +42,23 @@ export function cookiesHaveSameIdentity(firstCookie, secondCookie) {
 }
 
 export function getAllCookies(details, callback) {
+  const cookieDetails = details ?? {};
   chrome.cookies.getAll(
     {
-      ...(details ?? {}),
+      ...cookieDetails,
       // An empty partition key asks Chrome for both partitioned and
       // unpartitioned cookies.
       partitionKey: {},
     },
-    callback,
+    (cookies) => {
+      const error = chrome.runtime?.lastError;
+      if (error && /partition.?key/i.test(error.message ?? '')) {
+        // Some Chromium-based browsers do not support the partitionKey filter.
+        chrome.cookies.getAll(cookieDetails, callback);
+        return;
+      }
+      callback(cookies);
+    },
   );
 }
 
