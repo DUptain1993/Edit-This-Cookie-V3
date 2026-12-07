@@ -14,6 +14,7 @@ import {
   deleteCookie,
   getAllCookies,
   getCookie,
+  normalizeSameSite,
   partitionKeysEqual,
 } from '../js/cookie_helpers.js';
 
@@ -279,6 +280,21 @@ test('cookieForCreationFromFullCookie supports legacy field names and session de
     storeId: '2',
     partitionKey: { topLevelSite: 'https://top.example' },
   });
+});
+
+test('normalizeSameSite maps Chrome values and drops invalid ones', () => {
+  assert.equal(normalizeSameSite('None'), 'no_restriction');
+  assert.equal(normalizeSameSite('no_restriction'), 'no_restriction');
+  assert.equal(normalizeSameSite('Lax'), 'lax');
+  assert.equal(normalizeSameSite('STRICT'), 'strict');
+  assert.equal(normalizeSameSite('unspecified'), undefined);
+  assert.equal(normalizeSameSite('bogus'), undefined);
+});
+
+test('cookieForCreationFromFullCookie normalizes sameSite and omits unspecified', () => {
+  assert.equal(cookieForCreationFromFullCookie({ domain: 'example.com', name: 'a', sameSite: 'None' }).sameSite, 'no_restriction');
+  assert.equal(cookieForCreationFromFullCookie({ domain: 'example.com', name: 'b', sameSite: 'Unspecified' }).sameSite, undefined);
+  assert.equal(cookieForCreationFromFullCookie({ domain: 'example.com', name: 'c', same_site: 'Lax' }).sameSite, 'lax');
 });
 
 test('cookie identity includes domain, path, store, and partition key', () => {

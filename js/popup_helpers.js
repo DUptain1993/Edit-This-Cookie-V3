@@ -1,3 +1,5 @@
+import { normalizeSameSite } from './cookie_helpers.js';
+
 export function cookieMatchesSearch(cookie, pattern) {
   const normalizedPattern = String(pattern ?? '')
     .trim()
@@ -115,6 +117,7 @@ function normalizeJsonCookie(cookie, index, defaultScope) {
   );
   const httpOnly = parseBoolean(firstDefined(cookie.httpOnly, cookie.http_only), false);
   const session = parseBoolean(cookie.session, expirationDate === undefined);
+  const sameSite = normalizeSameSite(firstDefined(cookie.sameSite, cookie.same_site));
 
   delete normalized.URL;
   delete normalized.host;
@@ -126,6 +129,8 @@ function normalizeJsonCookie(cookie, index, defaultScope) {
   delete normalized.expire_at;
   delete normalized.expiration;
   delete normalized.expires;
+  delete normalized.sameSite;
+  delete normalized.same_site;
 
   return {
     ...normalized,
@@ -136,6 +141,7 @@ function normalizeJsonCookie(cookie, index, defaultScope) {
     httpOnly,
     session,
     ...(session || expirationDate === undefined ? {} : { expirationDate }),
+    ...(sameSite === undefined ? {} : { sameSite }),
   };
 }
 
@@ -243,13 +249,14 @@ function parseLwpCookies(lines, defaultUrl) {
     .filter((line) => /^Set-Cookie3:/i.test(line))
     .map((line, index) => {
       const payload = line.replace(/^Set-Cookie3:\s*/i, '');
-      const cookieMatch = /^([^=;\s]+)=([\s\S]*?)(?=;\s*(?:path|domain|path_spec|expires|version|secure|httponly)(?:\s*=|\s*;|\s*$)|$)/i.exec(payload);
+      const cookieMatch = /^([^=;\s]+)=([\s\S]*?)(?=;\s*(?:path|domain|path_spec|expires|version|secure|httponly|samesite)(?:\s*=|\s*;|\s*$)|$)/i.exec(payload);
       if (cookieMatch === null) throw new Error(`Invalid Perl::LWP cookie on line ${index + 1}.`);
 
       const attributes = parseCookieAttributes(payload.slice(cookieMatch[0].length));
       const domain = attributes.domain || defaultScope?.domain;
       if (!domain) throw new Error(`Perl::LWP cookie ${index + 1} does not include a domain.`);
       const expirationDate = parseExpirationDate(attributes.expires);
+      const sameSite = normalizeSameSite(attributes.samesite);
 
       return {
         domain,
@@ -259,6 +266,7 @@ function parseLwpCookies(lines, defaultUrl) {
         httpOnly: attributes.httponly !== undefined,
         session: expirationDate === undefined,
         ...(expirationDate === undefined ? {} : { expirationDate }),
+        ...(sameSite === undefined ? {} : { sameSite }),
         name: cookieMatch[1],
         value: cookieMatch[2],
       };

@@ -137,6 +137,16 @@ export function Filter() {
   };
 }
 
+export function normalizeSameSite(value) {
+  if (value === undefined || value === null) return undefined;
+  const text = String(value).trim().toLowerCase();
+  if (text === '') return undefined;
+  if (text === 'lax') return 'lax';
+  if (text === 'strict') return 'strict';
+  if (['none', 'no_restriction', 'no-restriction', 'no restriction'].includes(text)) return 'no_restriction';
+  return undefined;
+}
+
 export function cookieForCreationFromFullCookie(fullCookie) {
   const originalDomain = fullCookie.domain ?? '';
   const urlDomain = originalDomain.startsWith('.') ? originalDomain.substring(1) : originalDomain;
@@ -158,8 +168,8 @@ export function cookieForCreationFromFullCookie(fullCookie) {
   const expirationDate = fullCookie.expirationDate ?? fullCookie.expiration_date;
   if (fullCookie.session !== true && expirationDate !== undefined && expirationDate !== null) newCookie.expirationDate = expirationDate;
 
-  const sameSite = fullCookie.sameSite ?? fullCookie.same_site;
-  if (sameSite !== undefined && sameSite !== null && sameSite !== 'unspecified') newCookie.sameSite = sameSite;
+  const sameSite = normalizeSameSite(fullCookie.sameSite ?? fullCookie.same_site);
+  if (sameSite !== undefined) newCookie.sameSite = sameSite;
 
   const partitionKey = clonePartitionKey(fullCookie.partitionKey ?? fullCookie.partition_key);
   if (partitionKey !== undefined) newCookie.partitionKey = partitionKey;

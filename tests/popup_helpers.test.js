@@ -100,6 +100,24 @@ test('JSON imports accept BOM-prefixed objects and arrays', () => {
   );
 });
 
+test('JSON imports normalize Chrome DevTools sameSite values', () => {
+  const imported = parseCookieImport(
+    JSON.stringify([
+      { name: 'none', domain: 'example.com', sameSite: 'None' },
+      { name: 'lax', domain: 'example.com', sameSite: 'Lax' },
+      { name: 'strict', domain: 'example.com', sameSite: 'Strict' },
+      { name: 'unspecified', domain: 'example.com', sameSite: 'Unspecified' },
+      { name: 'legacy', domain: 'example.com', same_site: 'no_restriction' },
+    ]),
+    '',
+  );
+
+  assert.deepEqual(
+    imported.cookies.map(({ sameSite }) => sameSite),
+    ['no_restriction', 'lax', 'strict', undefined, 'no_restriction'],
+  );
+});
+
 test('JSON imports reject primitives, empty arrays, and malformed data', () => {
   assert.throws(() => parseCookieImport('[null]', 'https://example.com/'), /not an object/i);
   assert.throws(() => parseCookieImport('["cookie"]', 'https://example.com/'), /not an object/i);
@@ -200,6 +218,12 @@ test('Perl::LWP imports can use the current site when domain is omitted', () => 
   assert.equal(imported.cookies[0].domain, 'example.com');
   assert.equal(imported.cookies[0].hostOnly, true);
   assert.equal(imported.cookies[0].session, true);
+});
+
+test('Perl::LWP imports normalize a SameSite attribute', () => {
+  const imported = parseCookieImport('Set-Cookie3: session=value; domain=.example.com; SameSite=None; path="/"; version=0', '');
+
+  assert.equal(imported.cookies[0].sameSite, 'no_restriction');
 });
 
 test('Perl::LWP imports reject invalid expiration dates and missing domains', () => {
