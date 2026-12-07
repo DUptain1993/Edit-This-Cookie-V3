@@ -43,3 +43,35 @@ test('getAllCookies retries without partitionKey when the browser rejects it', (
     else globalThis.chrome = previousChrome;
   }
 });
+
+test('getAllCookies retries when the browser throws for an unsupported partitionKey', () => {
+  const previousChrome = globalThis.chrome;
+  const calls = [];
+  const expectedCookies = [{ name: 'session', value: 'value' }];
+
+  globalThis.chrome = {
+    runtime: {},
+    cookies: {
+      getAll(details, callback) {
+        calls.push(details);
+        if (details.partitionKey) {
+          throw new TypeError("Error at parameter 'details': Unexpected property: 'partitionKey'.");
+        }
+        callback(expectedCookies);
+      },
+    },
+  };
+
+  try {
+    getAllCookies({ url: 'https://example.test' }, (cookies) => {
+      assert.deepEqual(cookies, expectedCookies);
+    });
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0], { url: 'https://example.test', partitionKey: {} });
+    assert.deepEqual(calls[1], { url: 'https://example.test' });
+  } finally {
+    if (previousChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previousChrome;
+  }
+});
